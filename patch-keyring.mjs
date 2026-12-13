@@ -42,8 +42,8 @@ try {
       const busctlCount = replacePadded(data, '"/usr/bin/busctl"', 'process.env.CB');
       const keyringCount = replacePadded(
         data,
-        'var oe="/usr/bin/secret-tool",M="/usr/bin/kwallet-query"',
-        'var oe=process.env.CS,M=process.env.CK',
+        '"/usr/bin/secret-tool"',
+        'process.env.CS',
       );
       if (busctlCount || keyringCount) {
         busctlPatched ||= busctlCount > 0;
