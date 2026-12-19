@@ -51,16 +51,16 @@
       stdenvNoCC.hostPlatform.system
     };
   hashes = {
-    amd64 = "sha256-i2Fb7nNWBjZIq8yvjoITv9C+oJX1f7JUFdCrIHozOuM=";
-    arm64 = "sha256-e/auSQwSL0HR7lp699TANeh8RO6+NGuquOGbwhUxlMA=";
+    amd64 = "sha256-3dYcEzza+8ewJabvAw7+ccL8mft4urOU80bbqKSmhqU=";
+    arm64 = "sha256-+o6JkTPZ5SVx9f656JgvqSFRtgCUfVx+TuSbsLHUnPU=";
   };
 in
   stdenvNoCC.mkDerivation {
     pname = "claude-desktop";
-    version = "19.9903.1";
+    version = "19.39161.4";
 
     src = fetchurl {
-      url = "https://downloads.claude.ai/claude-desktop/apt/stable/pool/main/c/claude-desktop/claude-desktop_19.9903.1_${arch}.deb";
+      url = "https://downloads.claude.ai/claude-desktop/apt/stable/pool/main/c/claude-desktop/claude-desktop_19.39161.4_${arch}.deb";
       hash = hashes.${arch};
     };
 
@@ -109,7 +109,7 @@ in
     '';
 
     installPhase = ''
-      mkdir -p "$out"
+      mkdir -p "$out/usr/lib" "$out/usr/share/icons"
       tar -xJf data.tar.xz --no-same-owner --no-same-permissions -C "$out" \
         ./usr/lib/claude-desktop \
         ./usr/share/applications/com.anthropic.Claude.desktop \
