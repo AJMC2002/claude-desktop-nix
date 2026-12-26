@@ -1,0 +1,141 @@
+name: Update Claude Desktop
+
+on:
+  schedule:
+    - cron: '23 8 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: claude-desktop-updater
+  cancel-in-progress: false
+
+env:
+  NIXPKGS_ALLOW_UNFREE: '1'
+
+jobs:
+  discover:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.update.outputs.version }}
+      changed: ${{ steps.update.outputs.changed }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - run: node --test scripts/update.test.mjs
+      - name: Verify upstream signatures, indexes and both Debian artifacts
+        id: update
+        run: node scripts/update.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: package-candidate
+          path: package.nix
+          if-no-files-found: error
+          retention-days: 1
+
+  build:
+    needs: discover
+    if: needs.discover.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            system: x86_64-linux
+          - runner: ubuntu-24.04-arm
+            system: aarch64-linux
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: package-candidate
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - name: Evaluate and build natively with the existing lock
+        env:
+          SYSTEM: ${{ matrix.system }}
+          VERSION: ${{ needs.discover.outputs.version }}
+        run: |
+          test "$(nix eval --impure --raw --expr builtins.currentSystem)" = "$SYSTEM"
+          test "$(nix eval --impure --no-update-lock-file --raw ".#packages.$SYSTEM.default.version")" = "$VERSION"
+          nix eval --impure --no-update-lock-file --raw ".#packages.$SYSTEM.default.drvPath"
+          nix build --impure --no-update-lock-file --no-link ".#packages.$SYSTEM.default"
+          git diff --exit-code -- flake.lock
+
+  publish:
+    needs: [discover, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: package-candidate
+      # Publish here: GITHUB_TOKEN pushes do not trigger a separate tag/push workflow.
+      - name: Publish only the checked candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.discover.outputs.version }}
+          CHANGED: ${{ needs.discover.outputs.changed }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$VERSION"
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA" || {
+            echo 'main moved during validation; rerun against the new main.' >&2
+            exit 1
+          }
+          git diff --exit-code -- flake.lock
+          if [ "$CHANGED" = true ]; then
+            test "$(git diff --name-only)" = package.nix
+            if git show-ref --verify --quiet "refs/tags/$tag"; then
+              echo "Refusing to replace existing tag $tag" >&2
+              exit 1
+            fi
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add package.nix
+            git commit -m "Update Claude Desktop to $VERSION"
+          else
+            git diff --exit-code
+          fi
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            git show "$tag:package.nix" | cmp - package.nix
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "$tag already released; nothing to publish."
+              exit 0
+            fi
+            # Recover a failed release API call, but never release untested older code.
+            test "$(git rev-parse "$tag^{commit}")" = "$(git rev-parse HEAD)"
+          else
+            git tag "$tag"
+          fi
+          git push --atomic --force-with-lease="refs/heads/main:$GITHUB_SHA" \
+            origin HEAD:refs/heads/main "refs/tags/$tag"
+          cat > "$RUNNER_TEMP/release-notes.md" <<EOF
+          Official Claude Desktop Linux **$VERSION**, packaged for Nix.
+
+          - Verified upstream signed Release metadata and amd64/arm64 Debian sizes, SHA256 hashes and package metadata.
+          - Updater tests, both architecture evaluations and native x86_64/aarch64 builds passed.
+          - Existing nixpkgs lock preserved. No proprietary binaries redistributed.
+          - GUI, login, cookie import and Cowork are not runtime-tested by CI.
+
+          Validation: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+          EOF
+          gh release create "$tag" --verify-tag --title "Claude Desktop $VERSION" \
+            --notes-file "$RUNNER_TEMP/release-notes.md"

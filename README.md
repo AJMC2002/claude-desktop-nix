@@ -29,8 +29,35 @@ Cookie import from Chrome or Firefox requires Claude and the browser to run in t
 
 Do not copy browser cookies or keyring files manually.
 
-Verified on x86_64 NixOS: reproducible build, ELF linking, `--version`, desktop-entry validation, and an actual sandboxed Wayland window. ARM64 is evaluated and pinned against the signed upstream package index, but not runtime-tested. Login, account-dependent features, and Cowork have not been tested. Cowork requires KVM/QEMU and about 25 GB free disk space; this package does not configure those system features.
+Previous versions were verified on x86_64 NixOS with ELF linking, `--version`, desktop-entry validation, and an actual sandboxed Wayland window. Updates are build-tested, not GUI-tested. Login, account-dependent features, cookie import, ARM64 runtime behavior, and Cowork are not covered by automation. Cowork requires KVM/QEMU and about 25 GB free disk space; this package does not configure those system features.
 
-To update, change the version and per-architecture hashes in `package.nix` using [Anthropic's APT package index](https://downloads.claude.ai/claude-desktop/apt/stable/dists/stable/InRelease).
+## Updates and releases
+
+[Update Claude Desktop](https://github.com/AJMC2002/claude-desktop-nix/actions/workflows/update.yml) runs daily at 08:23 UTC (GitHub schedules can be delayed), or manually through **Actions → Update Claude Desktop → Run workflow** on `main`. It:
+
+1. Verifies the official APT `Release`/`Release.gpg` with the checked-in Anthropic key, checks metadata expiry, then verifies both architecture indexes using signed SHA256 checksums and by-hash URLs.
+2. Requires the latest amd64 and arm64 versions to agree; downloads both `.deb` files and validates their sizes, SHA256 hashes, package names, versions and architectures before changing `package.nix`. Downgrades, same-version hash changes and unfamiliar version formats fail for manual review.
+3. Runs updater tests, evaluates both architectures and builds natively on GitHub's x86_64 and ARM64 Ubuntu runners using the existing `flake.lock`. Unchanged scheduled runs skip builds and publication; manual runs always build, including for release recovery.
+4. Only after all checks succeed, atomically pushes the update commit and `v<VERSION>` tag to `main`, then creates a GitHub release. An unchanged version already released is a no-op. If only release creation failed, rerun against the same commit to finish it. Existing tags are never replaced; concurrent changes to `main` stop publication and require a fresh run.
+
+Publication is in the same workflow: commits/tags made with `GITHUB_TOKEN` do **not** trigger other push/tag workflows. Only the final job has `contents: write`; no PAT or repository secret is needed. Repository rules must permit that job to push `main` and version tags. Public-repository ARM runners are required; if either build fails or is unavailable, nothing is published. GitHub may disable scheduled workflows after prolonged repository inactivity; re-enable/run manually if necessary. A repository changed after a failed tag/release operation may need manual release recovery rather than retagging.
+
+The pinned key comes from [Anthropic's official key endpoint](https://downloads.claude.ai/claude-desktop/key.asc); its fingerprint is `31DD DE24 DDFA B679 F42D 7BD2 BAA9 29FF 1A7E CACE`, as published in the installation guide. Key rotations require manual verification and a reviewed key update. On 2026-12-26 the upstream `InRelease` had a bad signature, while the detached `Release.gpg` verified correctly; the updater uses the standard detached signature path and never falls back to unsigned metadata. Publication races, expired metadata or signature failures safely stop the run; retry once upstream is consistent.
+
+To update locally (Node.js 24, curl, GnuPG and dpkg required):
+
+```sh
+node --test scripts/update.test.mjs
+nix shell --inputs-from . nixpkgs#nodejs nixpkgs#curl nixpkgs#gnupg nixpkgs#dpkg \
+  --command node scripts/update.mjs
+for system in x86_64-linux aarch64-linux; do
+  nix eval --impure --no-update-lock-file --raw ".#packages.$system.default.drvPath"
+done
+NIXPKGS_ALLOW_UNFREE=1 nix build --impure --no-link .#default
+git diff --check
+git diff --exit-code -- flake.lock
+```
+
+The updater changes only the version, URL and architecture hashes in `package.nix`; it does not commit, publish, update nixpkgs or execute downloaded packages. Failed verification leaves the pins untouched. Review and build locally before committing; the manual workflow performs the full two-architecture publication gate.
 
 The packaging code is MIT-licensed. Claude Desktop itself is proprietary Anthropic software and is not redistributed here. NixOS is not an officially supported Linux distribution for the app.
