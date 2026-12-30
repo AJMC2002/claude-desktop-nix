@@ -51,16 +51,16 @@
       stdenvNoCC.hostPlatform.system
     };
   hashes = {
-    amd64 = "sha256-6ZmRvvOIW1AjfAq9ZSWdLFAfHU+GY478cIMg8OnbzdA=";
-    arm64 = "sha256-D04pnb/9nOx7yWvjzf2+TwV2+h4kVZ8wyqJ/992zzmc=";
+    amd64 = "sha256-DJz/qqGj0PjlK5UDUe65M48RCmfr8qLf7bAXrtBaK2E=";
+    arm64 = "sha256-dCVT/kyLJ0CKVKsC5eA2boo+E1GIlmOW2p5Iz5j0Jz4=";
   };
 in
   stdenvNoCC.mkDerivation {
     pname = "claude-desktop";
-    version = "20.3155.2";
+    version = "20.10192.1";
 
     src = fetchurl {
-      url = "https://downloads.claude.ai/claude-desktop/apt/stable/pool/main/c/claude-desktop/claude-desktop_20.3155.2_${arch}.deb";
+      url = "https://downloads.claude.ai/claude-desktop/apt/stable/pool/main/c/claude-desktop/claude-desktop_20.10192.1_${arch}.deb";
       hash = hashes.${arch};
     };
 
